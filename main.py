@@ -1163,12 +1163,10 @@ class Cockpit3DGame:
                 if s_width > 0 and s_height > 0:
                     scaled_sprite = pygame.transform.scale(sprite, (s_width, s_height))
                     
-                    # Hit Flash Overlay (Stunning Silhoutte)
+                    # Hit Flash Overlay - Simple red tint instead of overlay
                     if enemy.get('hit_flash', 0) > 0:
-                        # Draw a brighter, more obvious flash
-                        flash_surf = scaled_sprite.copy()
-                        flash_surf.fill((255, 255, 255, 200), special_flags=pygame.BLEND_RGBA_ADD)
-                        self.screen.blit(flash_surf, (sx - s_width // 2, sy - s_height // 2))
+                        # Draw sprite normally - hit_flash already makes it flash from damage
+                        self.screen.blit(scaled_sprite, (sx - s_width // 2, sy - s_height // 2))
                     else:
                         self.screen.blit(scaled_sprite, (sx - s_width // 2, sy - s_height // 2))
                 
@@ -1278,16 +1276,18 @@ class Cockpit3DGame:
             self.screen.blit(fade, (0, 0))
         
         if self.game_over:
-            font = pygame.font.Font(None, 72)
-            text = font.render("GAME OVER", True, (255, 0, 0))
-            self.screen.blit(text, (WIDTH//2 - 150, HEIGHT//2 - 30))
-            
+            # WASTED style message
+            font = pygame.font.Font(None, 96)
+            text = font.render("WASTED", True, (255, 0, 0))
+            self.screen.blit(text, (WIDTH//2 - text.get_width()//2, HEIGHT//2 - 60))
+
             font = pygame.font.Font(None, 36)
             text = font.render(f"Final Score: {self.score}", True, (255, 255, 255))
-            self.screen.blit(text, (WIDTH//2 - 100, HEIGHT//2 + 30))
-            
-            text = font.render("Press ESC to quit", True, (150, 150, 150))
-            self.screen.blit(text, (WIDTH//2 - 90, HEIGHT//2 + 70))
+            self.screen.blit(text, (WIDTH//2 - text.get_width()//2, HEIGHT//2 + 20))
+
+            font = pygame.font.Font(None, 28)
+            text = font.render("Press R to restart", True, (150, 200, 150))
+            self.screen.blit(text, (WIDTH//2 - text.get_width()//2, HEIGHT//2 + 60))
 
         pygame.display.flip()
 
