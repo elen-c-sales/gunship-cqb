@@ -51,6 +51,11 @@ class Cockpit3DGame:
         self.locked_enemy = None
         self.lock_timer = 0
         self.max_lock_time = 60 # frames to lock
+
+        self.locked_torpedo = None # Current locked torpedo/missile
+        self.torpedo_lock_timer = 0
+        self.torpedo_lock_max = 45 # Slightly faster lock for PDCs
+        self.torpedo_id_counter = 0 # Unique ID for tracking torpedoes
         
         self.thrust = 50
         self.weapon_mode = "GUNS" # Alterna entre "GUNS" e "MISSILES"
@@ -158,8 +163,8 @@ class Cockpit3DGame:
             'vx': random.uniform(-3, 3),
             'vy': random.uniform(-2, 2),
             'vz': cruise_speed, 
-            'health': 50,
-            'max_health': 50,
+            'health': 100,
+            'max_health': 100,
             'id': random.randint(1000, 9999),
             'type': random.choice(['Dralthi', 'Salthi', 'Krant']),
             'maneuver_timer': random.randint(30, 90),
@@ -264,6 +269,32 @@ class Cockpit3DGame:
             if self.lock_timer == 0:
                 self.locked_enemy = None
 
+        # -- Torpedo/Missile Locking Logic (For PDC Targeting) --
+        potential_torpedo = None
+        best_torpedo_dist = 180 # Slightly larger radius for torpedo detection
+
+        for et in self.enemy_torpedoes:
+            tx, ty, tz = self.transform_point(et['x'], et['y'], et['z'])
+            proj = self.project_3d_to_2d(tx, ty, tz)
+            if proj:
+                sx, sy, _ = proj
+                dist = math.sqrt((sx - cx)**2 + (sy - cy)**2)
+                if dist < best_torpedo_dist:
+                    potential_torpedo = et
+                    best_torpedo_dist = dist
+
+        if potential_torpedo:
+            if self.locked_torpedo and self.locked_torpedo['id'] == potential_torpedo.get('id') or \
+               (self.locked_torpedo == potential_torpedo):
+                self.torpedo_lock_timer = min(self.torpedo_lock_timer + 3, self.torpedo_lock_max)
+            else:
+                self.locked_torpedo = potential_torpedo
+                self.torpedo_lock_timer = 0
+        else:
+            self.torpedo_lock_timer = max(0, self.torpedo_lock_timer - 2)
+            if self.torpedo_lock_timer == 0:
+                self.locked_torpedo = None
+
         # -- Global Orientation Update (Steering Physics) --
         # We rotate the ENTIRE WORLD persistently based on joystick input
         world_yaw = -self.player_yaw * 0.03   
@@ -298,15 +329,17 @@ class Cockpit3DGame:
                 enemy['torpedo_timer'] -= 1
                 if enemy['torpedo_timer'] <= 0:
                     # Fire Torpedo! Launching FORWARD (away from player)
+                    self.torpedo_id_counter += 1
                     self.enemy_torpedoes.append({
                         'x': enemy['x'], 'y': enemy['y'], 'z': enemy['z'],
-                        'vx': enemy['vx'] + random.uniform(-10, 10), 
-                        'vy': enemy['vy'] + 30, # Drops more visibly 
+                        'vx': enemy['vx'] + random.uniform(-10, 10),
+                        'vy': enemy['vy'] + 30, # Drops more visibly
                         'vz': enemy['vz'] + 180, # HEAVY FORWARD THRUST (Increased from 100)
                         'state': 'LAUNCH', # LAUNCH -> TURN -> HOME
                         'timer': random.randint(90, 140), # LONGER LAUNCH (Increased from 70)
                         'life': 800,
-                        'hp': 1 
+                        'hp': 1,
+                        'id': self.torpedo_id_counter
                     })
                     enemy['torpedo_timer'] = random.randint(1200, 1800) # Longer cooldown for duel feel
                     self.torpedo_warning_timer = 180 
@@ -390,14 +423,25 @@ class Cockpit3DGame:
                 if p.get('type') == 'missile' and p.get('target') == enemy:
                     being_tracked = True
                     break
-            
+
             if being_tracked:
-                # 90% of the time they just panic but get hit, 10% they might dodge
-                # We simulate this with high erratic thrust
-                if random.random() < 0.3: # Trigger panic behavior
+                # 10% CHANCE TO DODGE - Successful evasion!
+                if random.random() < 0.10:
+                    # Find the missile tracking this enemy and remove its target
+                    for p in self.projectiles:
+                        if p.get('type') == 'missile' and p.get('target') == enemy:
+                            p['target'] = None  # Missile loses lock!
+                            break
+                    # Dramatic evasion maneuver
+                    enemy['target_vx'] = random.uniform(-60, 60)
+                    enemy['target_vy'] = random.uniform(-50, 50)
+                    enemy['vz'] += 30
+                    enemy['maneuver_timer'] = 45
+                elif random.random() < 0.3:
+                    # Panic behavior (90% of the time)
                     enemy['target_vx'] = random.uniform(-35, 35)
                     enemy['target_vy'] = random.uniform(-30, 30)
-                    enemy['vz'] += 2 # Sudden acceleration
+                    enemy['vz'] += 2
                     enemy['maneuver_timer'] = 20
             
             # Smoothly interpolate towards the target velocity
@@ -449,17 +493,59 @@ class Cockpit3DGame:
             proj['z'] += proj['vz']
             proj['x'] += proj['vx']
             proj['y'] += proj['vy']
+
+            # DOOM STYLE MISSILE EXHAUST: Continuous flame trail while flying
+            if proj.get('type') == 'missile':
+                for _ in range(3):
+                    if random.random() < 0.5:
+                        self.particles.append({
+                            'x': proj['x'], 'y': proj['y'], 'z': proj['z'],
+                            'vx': random.uniform(-10, 10),
+                            'vy': random.uniform(-10, 10),
+                            'vz': -30,
+                            'color': (255, 180, 50),
+                            'life': random.randint(10, 20),
+                            'size': random.randint(10, 18),
+                            'type': 'fire'
+                        })
+                for _ in range(2):
+                    if random.random() < 0.4:
+                        self.particles.append({
+                            'x': proj['x'], 'y': proj['y'], 'z': proj['z'],
+                            'vx': random.uniform(-20, 20),
+                            'vy': random.uniform(-20, 20),
+                            'vz': -40,
+                            'color': (255, 255, 200),
+                            'life': random.randint(5, 12),
+                            'size': 5,
+                            'type': 'spark'
+                        })
+
             if abs(proj['z']) > 15000 or proj['z'] < -500: # Remove if behind or too far
                 self.projectiles.remove(proj)
                 continue
             
             for enemy in self.enemies[:]:
-                # Dynamic Hitbox: Missiles have a larger explosion radius
-                collision_radius = 60 if proj.get('type') == 'missile' else 35
-                
-                if abs(proj['x'] - enemy['x']) < collision_radius and \
-                   abs(proj['y'] - enemy['y']) < collision_radius and \
-                   abs(proj['z'] - enemy['z']) < collision_radius:
+                # ADAPTIVE HITBOX: Much larger hitbox at close range to prevent "passing through"
+                # If z is 100, radius is much larger than if z is 3000
+                z_dist = max(1, abs(enemy['z']))
+                base_radius = 80 if proj.get('type') == 'missile' else 65 # Significantly increased
+
+                # Near proximity multiplier - more aggressive
+                proximity_multiplier = 1.5 + max(0, (1500 - z_dist) / 800)
+                collision_radius = base_radius * proximity_multiplier
+
+                # SWEPT VOLUME: Check both current position AND previous position for collision
+                prev_x = proj['x'] - proj['vx']
+                prev_y = proj['y'] - proj['vy']
+                prev_z = proj['z'] - proj['vz']
+
+                # Check if projectile passed through enemy (swept collision)
+                hit_x = abs(proj['x'] - enemy['x']) < collision_radius or abs(prev_x - enemy['x']) < collision_radius
+                hit_y = abs(proj['y'] - enemy['y']) < collision_radius or abs(prev_y - enemy['y']) < collision_radius
+                hit_z = abs(proj['z'] - enemy['z']) < 400 or abs(prev_z - enemy['z']) < 400  # Much larger Z window
+
+                if hit_x and hit_y and hit_z:
                     
                     # Damage Logic: Cannon Burst vs Torpedo/Ship
                     # Increased damage per user request (Was 12, now 25)
@@ -534,7 +620,7 @@ class Cockpit3DGame:
                     break
             
             if et['z'] < 50:
-                self.take_damage(65) # Heavy Torpedo damage (Increased lethality)
+                self.take_damage(80) # Very Deadly Torpedo damage (Increased from 65)
                 self.add_explosion(0, 0, 50)
         
         # 4.7 Auto-Defense (REMOVED - MOVED TO 4.9 FOR TRACKING)
@@ -581,7 +667,7 @@ class Cockpit3DGame:
                     'type': 'pdc',
                     'color': (200, 240, 255),
                     'size': 1,
-                    'life': 50
+                    'life': 15 # Much shorter life - disappears faster
                 })
 
         
@@ -601,16 +687,25 @@ class Cockpit3DGame:
             
             p['life'] -= 1
             
-            # Color Transition (Fire to Smoke)
+            # DOOM-STYLE GROWTH: Expand quickly then stabilize/shrink
             if p.get('type') == 'fire':
-                # Progress from 1.0 (start) to 0.0 (end)
-                life_pct = p['life'] / 60.0
-                if life_pct > 0.6: # White Hot
-                    p['color'] = (255, 255, 200)
-                elif life_pct > 0.3: # Orange
-                    p['color'] = (255, 150, 50)
+                if p['life'] > p.get('max_life', 60) * 0.8:
+                    p['size'] += 1.5 # Rapid expansion phase
+                else:
+                    p['size'] = max(1, p['size'] - 0.2) # Gradual dissipation
+                
+                # Color Transition (Fire to Smoke)
+                initial_life = p.get('max_life', 120.0)
+                life_pct = p['life'] / initial_life
+                
+                if life_pct > 0.8: # White Hot
+                    p['color'] = (255, 255, 220)
+                elif life_pct > 0.4: # Intense Orange/Red
+                    p['color'] = (255, 120, 30)
+                elif life_pct > 0.1: # Dimming Red
+                    p['color'] = (150, 40, 20)
                 else: # Fading Smoke
-                    gray = int(120 * life_pct)
+                    gray = int(80 * life_pct * 10)
                     p['color'] = (gray, gray, gray)
                 
                 # Size dynamic
@@ -632,6 +727,10 @@ class Cockpit3DGame:
             if self.death_fade >= 255:
                 self.game_over = True
 
+    def get_closest_torpedo(self):
+        if not self.enemy_torpedoes: return None
+        return min(self.enemy_torpedoes, key=lambda et: et['z'])
+        
     def take_damage(self, amount):
         if self.is_dying: return
         
@@ -649,43 +748,49 @@ class Cockpit3DGame:
         self.shake_intensity = 12
         self.shield_regen_timer = 180 # 3 seconds
     def add_explosion(self, x, y, z):
-        # 1. THE FLASH: Quick white/yellow burst
-        for _ in range(15):
+        # 1. THE FLASH: Quick white/yellow burst - DOOM STYLE HUGE EXPLOSION
+        for _ in range(30):
             self.particles.append({
                 'x': x, 'y': y, 'z': z,
-                'vx': random.uniform(-50, 50),
-                'vy': random.uniform(-50, 50),
-                'vz': random.uniform(-50, 50),
-                'color': (255, 255, 200),
-                'life': 15,
-                'size': 25,
+                'vx': random.uniform(-80, 80),
+                'vy': random.uniform(-80, 80),
+                'vz': random.uniform(-80, 80),
+                'color': (255, 255, 220),
+                'life': 10,
+                'size': 40,
                 'type': 'flash'
             })
             
-        # 2. THE FIREBALL: Expanding and fading embers (LONGER LIFE)
-        for _ in range(70):
+        # 2. THE FIREBALL: Expanding and fading embers - DOOM STYLE
+        for _ in range(120):
+            l = random.randint(80, 150)
+            # SPHERICAL explosion - separate velocities in each direction
+            vx = random.uniform(-50, 50)
+            vy = random.uniform(-50, 50)
+            vz = random.uniform(-50, 50)
             self.particles.append({
                 'x': x, 'y': y, 'z': z,
-                'vx': random.uniform(-20, 20),
-                'vy': random.uniform(-20, 20),
-                'vz': random.uniform(-20, 20),
-                'color': (255, 200, 50),
-                'life': random.randint(60, 120), # Increased duration
-                'size': random.randint(12, 35), # Increased size
-                'friction': 0.94,
+                'vx': vx,
+                'vy': vy,
+                'vz': vz,
+                'color': (255, 220, 50),
+                'life': l,
+                'max_life': l,
+                'size': random.randint(20, 50),
+                'friction': 0.92,
                 'type': 'fire'
             })
             
-        # 3. SPARKS: Small fast specks
-        for _ in range(50):
+        # 3. SPARKS: Small fast specks - DOOM STYLE INTENSE
+        for _ in range(100):
             self.particles.append({
                 'x': x, 'y': y, 'z': z,
-                'vx': random.uniform(-70, 70),
-                'vy': random.uniform(-70, 70),
-                'vz': random.uniform(-70, 70),
-                'color': (255, 255, 255),
-                'life': random.randint(10, 25),
-                'size': 3,
+                'vx': random.uniform(-100, 100),
+                'vy': random.uniform(-100, 100),
+                'vz': random.uniform(-100, 100),
+                'color': (255, 255, 200),
+                'life': random.randint(15, 35),
+                'size': 5,
                 'type': 'spark'
             })
 
@@ -712,8 +817,8 @@ class Cockpit3DGame:
                 # Missile - Slower but tracks if locked, single fire
                 is_locked = (self.locked_enemy and self.lock_timer >= self.max_lock_time)
                 self.projectiles.append({
-                    'x': 0, 
-                    'y': 80, 
+                    'x': 0,
+                    'y': 80,
                     'z': 20,
                     'vx': 0,
                     'vy': 5,
@@ -721,6 +826,29 @@ class Cockpit3DGame:
                     'target': self.locked_enemy if is_locked else None,
                     'type': 'missile'
                 })
+                # DOOM STYLE MISSILE EXHAUST: Massive flame trail on launch
+                for _ in range(20):
+                    self.particles.append({
+                        'x': 0, 'y': 80, 'z': 15,
+                        'vx': random.uniform(-15, 15),
+                        'vy': random.uniform(-15, 15),
+                        'vz': -40,
+                        'color': (255, 180, 50),
+                        'life': random.randint(15, 30),
+                        'size': random.randint(15, 25),
+                        'type': 'fire'
+                    })
+                for _ in range(15):
+                    self.particles.append({
+                        'x': 0, 'y': 80, 'z': 15,
+                        'vx': random.uniform(-30, 30),
+                        'vy': random.uniform(-30, 30),
+                        'vz': -50,
+                        'color': (255, 255, 200),
+                        'life': random.randint(8, 15),
+                        'size': 8,
+                        'type': 'spark'
+                    })
                 # High recoil/smoke effect simulation via cooldown
                 self.weapon_cooldown = self.weapon_delay * 10 
 
@@ -807,9 +935,22 @@ class Cockpit3DGame:
         self.screen.blit(font.render(f"KILLS: {self.score//100}", True, (255, 255, 255)), (WIDTH-150 + sx, HEIGHT-30 + sy))
         self.screen.blit(font.render(f"KPS: {int(self.speed)}", True, text_neon), (WIDTH//2 - 30 + sx, HEIGHT-25 + sy))
         
-        # Weapon Mode Indicator (Bottom Center)
-        w_color = text_warn if self.weapon_mode == "MISSILES" else text_neon
-        self.screen.blit(font.render(f"WPN: {self.weapon_mode}", True, w_color), (WIDTH//2 - 50 + sx, HEIGHT-50 + sy))
+        # Weapon Mode Indicator (Bottom Center) - More visible
+        if self.weapon_mode == "MISSILES":
+            w_label = "TORPEDO"
+            w_color = (255, 80, 80)  # Red for torpedo
+        else:
+            w_label = "CANNON"
+            w_color = (100, 255, 150)  # Green for cannon
+
+        # Draw weapon label with background box
+        font_lg = pygame.font.Font(None, 36)
+        text = font_lg.render(w_label, True, w_color)
+        # Draw background box
+        box_w, box_h = text.get_width() + 20, text.get_height() + 10
+        pygame.draw.rect(self.screen, (0, 0, 0), (WIDTH//2 - box_w//2, HEIGHT - 55 + sy, box_w, box_h))
+        pygame.draw.rect(self.screen, w_color, (WIDTH//2 - box_w//2, HEIGHT - 55 + sy, box_w, box_h), 2)
+        self.screen.blit(text, (WIDTH//2 - text.get_width()//2, HEIGHT - 52 + sy))
 
         # 7. DYNAMIC HANDS & MANCHE (Blitted LAST to be on top)
         if self.hand_base:
@@ -852,9 +993,9 @@ class Cockpit3DGame:
     def draw_crosshair(self):
         # Base center
         cx, cy = WIDTH // 2, HEIGHT // 2
-        
+
         is_locked = (self.locked_enemy and self.lock_timer >= self.max_lock_time)
-        
+
         # SMART RETICLE: If in missile mode and locked, the reticle "glues" to the target
         if self.weapon_mode == "MISSILES" and is_locked:
             tx, ty, tz = self.transform_point(self.locked_enemy['x'], self.locked_enemy['y'], self.locked_enemy['z'])
@@ -865,16 +1006,16 @@ class Cockpit3DGame:
                 cx, cy = target_sx, target_sy
 
         color = (255, 0, 0) if is_locked else (0, 255, 0)
-        
+
         # Central HUD circles (Fixed or Dynamic depending on cx, cy)
         pygame.draw.circle(self.screen, color, (int(cx), int(cy)), 100, 1)
         pygame.draw.circle(self.screen, color, (int(cx), int(cy)), 10, 1)
-        
+
         # Reticle lines
         pygame.draw.line(self.screen, color, (int(cx - 120), int(cy)), (int(cx - 80), int(cy)), 2)
         pygame.draw.line(self.screen, color, (int(cx + 120), int(cy)), (int(cx + 80), int(cy)), 2)
         pygame.draw.line(self.screen, color, (int(cx), int(cy - 120)), (int(cx), int(cy - 80)), 2)
-        pygame.draw.line(self.screen, color, (int(cx), int(cy + 120)), (int(cx), int(cy + 80)), 2)
+        pygame.draw.line(self.screen, color, (int(cx), int(cy + 120)), (int(cx + 80), int(cy)), 2)
 
         # Lock bracket around target if locked
         if self.locked_enemy:
@@ -887,6 +1028,35 @@ class Cockpit3DGame:
                 pygame.draw.rect(self.screen, color, (int(sx - size/2), int(sy - size/2), size, size), 2)
                 if is_locked:
                     pygame.draw.line(self.screen, color, (cx, cy), (int(sx), int(sy)), 1)
+
+        # SMART PDC RETICLE: Always show targeting bracket on locked torpedo
+        if self.locked_torpedo:
+            is_torpedo_locked = self.torpedo_lock_timer >= self.torpedo_lock_max
+            tx, ty, tz = self.transform_point(self.locked_torpedo['x'], self.locked_torpedo['y'], self.locked_torpedo['z'])
+            proj = self.project_3d_to_2d(tx, ty, tz)
+            if proj:
+                sx, sy, scale = proj
+                t_color = (255, 50, 50) if is_torpedo_locked else (255, 150, 0)
+                t_size = max(30, int(180 * scale))
+
+                # PDC Lock bracket
+                pygame.draw.rect(self.screen, t_color, (int(sx - t_size/2), int(sy - t_size/2), t_size, t_size), 3)
+
+                # Draw targeting lines to torpedo
+                pygame.draw.line(self.screen, t_color, (cx, cy), (int(sx), int(sy)), 2)
+
+                # PDC Target Text
+                font = pygame.font.Font(None, 28)
+                if is_torpedo_locked:
+                    label = font.render("PDC LOCK - PRESS ENTER", True, (255, 50, 50))
+                else:
+                    label = font.render("PDC ACQUIRING...", True, (255, 150, 0))
+                self.screen.blit(label, (int(sx + t_size//2 + 5), int(sy - t_size//2)))
+
+                                # Distance indicator
+                dist = int(self.locked_torpedo['z'])
+                dist_label = font.render(f"DST: {dist}m", True, t_color)
+                self.screen.blit(dist_label, (int(sx + t_size//2 + 5), int(sy - t_size//2 + 20)))
 
     def draw(self):
         # Calculate screen shake for impact effect
@@ -941,7 +1111,14 @@ class Cockpit3DGame:
             proj_2d = self.project_3d_to_2d(tx, ty, tz)
             if proj_2d:
                 sorted_objects.append(['enemy_torpedo', proj_2d, -tz, et])
-        
+
+        # 5. Particles - ADD TO RENDER LIST
+        for particle in self.particles:
+            tx, ty, tz = self.transform_point(particle['x'], particle['y'], particle['z'])
+            proj = self.project_3d_to_2d(tx, ty, tz)
+            if proj:
+                sorted_objects.append(['particle', proj, -tz, particle])
+
         sorted_objects.sort(key=lambda x: x[2])
         
         for item in sorted_objects:
@@ -986,28 +1163,34 @@ class Cockpit3DGame:
                 if s_width > 0 and s_height > 0:
                     scaled_sprite = pygame.transform.scale(sprite, (s_width, s_height))
                     
-                    # Hit Flash Overlay
+                    # Hit Flash Overlay (Stunning Silhoutte)
                     if enemy.get('hit_flash', 0) > 0:
-                        # Draw a white/yellow tint over the ship
+                        # Draw a brighter, more obvious flash
                         flash_surf = scaled_sprite.copy()
-                        flash_surf.fill((255, 255, 255, 120), special_flags=pygame.BLEND_RGBA_ADD)
+                        flash_surf.fill((255, 255, 255, 200), special_flags=pygame.BLEND_RGBA_ADD)
                         self.screen.blit(flash_surf, (sx - s_width // 2, sy - s_height // 2))
                     else:
                         self.screen.blit(scaled_sprite, (sx - s_width // 2, sy - s_height // 2))
                 
-                # Health Bar (Minimalist)
-                if enemy['health'] < enemy['max_health']:
-                    health_pct = enemy['health'] / enemy['max_health']
-                    pygame.draw.rect(self.screen, (100, 0, 0), (sx - 20, sy + s_height//2 + 5, 40, 3))
-                    pygame.draw.rect(self.screen, (255, 50, 50), (sx - 20, sy + s_height//2 + 5, 40 * health_pct, 3))
+                # Health Bar - ALWAYS show when enemy is on screen
+                health_pct = enemy['health'] / enemy['max_health']
+                # Red background, green health
+                pygame.draw.rect(self.screen, (100, 0, 0), (sx - 20, sy + s_height//2 + 5, 40, 4))
+                pygame.draw.rect(self.screen, (0, 180, 50), (sx - 20, sy + s_height//2 + 5, int(40 * health_pct), 4))
             
             elif obj_type == 'projectile':
                 proj = item[3]
                 if proj and proj.get('type') == 'missile':
-                    # Cyan/Blue missile with core
-                    proj_size = max(4, int(15 * scale))
-                    pygame.draw.circle(self.screen, (0, 150, 255), (int(sx), int(sy)), proj_size)
-                    pygame.draw.circle(self.screen, (255, 255, 255), (int(sx), int(sy)), max(2, proj_size // 3))
+                    # DOOM STYLE MISSILE: Glowing intense trail
+                    proj_size = max(8, int(18 * scale))
+                    # Outer glow
+                    pygame.draw.circle(self.screen, (0, 100, 200), (int(sx), int(sy)), proj_size + 4)
+                    # Main body
+                    pygame.draw.circle(self.screen, (0, 180, 255), (int(sx), int(sy)), proj_size)
+                    # Inner core
+                    pygame.draw.circle(self.screen, (200, 255, 255), (int(sx), int(sy)), proj_size // 2)
+                    # White hot center
+                    pygame.draw.circle(self.screen, (255, 255, 255), (int(sx), int(sy)), max(2, proj_size // 4))
                 elif proj:
                     # Dynamic Player Projectiles (Cannon vs PDC)
                     proj_color = proj.get('color', (255, 100, 100))
@@ -1025,15 +1208,26 @@ class Cockpit3DGame:
             elif obj_type == 'particle':
                 particle = item[3]
                 # Dynamic Particle Scaling
-                p_size = max(1, int(particle.get('size', 2) * scale))
+                p_size = max(2, int(particle.get('size', 2) * scale))
+                p_type = particle.get('type', 'fire')
                 color_val = particle['color']
-                
-                # Glow effect for fire particles (draw twice)
-                if particle.get('type') == 'fire':
+
+                # Draw based on type
+                if p_type == 'fire':
+                    # Fire with glow - draw multiple layers
                     pygame.draw.circle(self.screen, color_val, (int(sx), int(sy)), p_size)
                     if p_size > 4:
-                        pygame.draw.circle(self.screen, (255, 255, 255), (int(sx), int(sy)), p_size // 3)
+                        pygame.draw.circle(self.screen, (255, 200, 100), (int(sx), int(sy)), int(p_size * 0.7))
+                        pygame.draw.circle(self.screen, (255, 255, 200), (int(sx), int(sy)), int(p_size * 0.4))
+                elif p_type == 'flash':
+                    # Bright flash - draw very bright
+                    pygame.draw.circle(self.screen, (255, 255, 255), (int(sx), int(sy)), p_size)
+                    pygame.draw.circle(self.screen, (255, 255, 200), (int(sx), int(sy)), int(p_size * 0.6))
+                elif p_type == 'spark':
+                    # Spark - bright white/yellow
+                    pygame.draw.circle(self.screen, (255, 255, 180), (int(sx), int(sy)), max(2, p_size // 2))
                 else:
+                    # Default
                     pygame.draw.circle(self.screen, color_val, (int(sx), int(sy)), p_size)
 
             elif obj_type == 'enemy_pdc':
@@ -1050,6 +1244,16 @@ class Cockpit3DGame:
                 # GIGANTIC torpedo with intense glowing tail
                 et = item[3]
                 t_size = max(8, int(18 * scale)) # Significantly larger
+                
+                # --- HUD SMART LOCK: Blue Reticle if defense is active ---
+                if self.auto_defense_timer > 0 and et == self.get_closest_torpedo():
+                    rect_size = t_size + 15
+                    pygame.draw.rect(self.screen, (0, 150, 255), (int(sx - rect_size//2), int(sy - rect_size//2), rect_size, rect_size), 2)
+                    # HUD Text
+                    font = pygame.font.Font(None, 24)
+                    label = font.render("SMART LOCK", True, (0, 180, 255))
+                    self.screen.blit(label, (int(sx + rect_size//2 + 5), int(sy - rect_size//2)))
+
                 # Draw outer glow
                 pygame.draw.circle(self.screen, (0, 100, 255), (int(sx), int(sy)), t_size + 4)
                 pygame.draw.circle(self.screen, (100, 180, 255), (int(sx), int(sy)), t_size)
@@ -1104,8 +1308,26 @@ class Cockpit3DGame:
                         self.__init__()
                         self.game_over = False
                     elif event.key == pygame.K_RETURN:
-                        # Activate Auto-Defense (ENTER triggered anytime)
-                        self.auto_defense_timer = 120 # 2 seconds of tracking fire
+                        # SMART DEFENSE: If torpedo is locked, fire immediately at that target
+                        is_torpedo_locked = (self.locked_torpedo and self.torpedo_lock_timer >= self.torpedo_lock_max)
+                        if is_torpedo_locked:
+                            # Fire immediately at the locked torpedo
+                            target_pos = (self.locked_torpedo['x'], self.locked_torpedo['y'], self.locked_torpedo['z'])
+                            ox, oy = 0, -100
+                            dist = math.sqrt(target_pos[0]**2 + (target_pos[1]-oy)**2 + (target_pos[2]-50)**2) / 15
+                            self.projectiles.append({
+                                'x': ox, 'y': oy, 'z': 50,
+                                'vx': (target_pos[0] - ox) / dist,
+                                'vy': (target_pos[1] - oy) / dist,
+                                'vz': (target_pos[2] - 50) / dist,
+                                'type': 'pdc',
+                                'color': (200, 240, 255),
+                                'size': 1,
+                                'life': 20
+                            })
+                        else:
+                            # Activate Auto-Defense (ENTER triggered anytime)
+                            self.auto_defense_timer = 120
 
             
             self.update()
