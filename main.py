@@ -300,12 +300,12 @@ class Cockpit3DGame:
                     # Fire Torpedo! Launching FORWARD (away from player)
                     self.enemy_torpedoes.append({
                         'x': enemy['x'], 'y': enemy['y'], 'z': enemy['z'],
-                        'vx': enemy['vx'] + random.uniform(-5, 5), 
-                        'vy': enemy['vy'] + 20, # Drops slightly 
-                        'vz': enemy['vz'] + 100, # MOVES FORWARD initially
+                        'vx': enemy['vx'] + random.uniform(-10, 10), 
+                        'vy': enemy['vy'] + 30, # Drops more visibly 
+                        'vz': enemy['vz'] + 180, # HEAVY FORWARD THRUST (Increased from 100)
                         'state': 'LAUNCH', # LAUNCH -> TURN -> HOME
-                        'timer': random.randint(40, 70), # Frames to fly forward
-                        'life': 600,
+                        'timer': random.randint(90, 140), # LONGER LAUNCH (Increased from 70)
+                        'life': 800,
                         'hp': 1 
                     })
                     enemy['torpedo_timer'] = random.randint(1200, 1800) # Longer cooldown for duel feel
@@ -494,22 +494,21 @@ class Cockpit3DGame:
                     et['timer'] = 60 # Frames to complete the turn
             
             elif et['state'] == 'TURN':
-                # Apply a strong radial force to turn it around
-                # We want it to eventually face (0,0,0)
-                et['vz'] -= 6.0 # decelerate and reverse Z
-                et['vx'] += 2.0 if et['x'] < 0 else -2.0
+                # Apply a more gradual radial force for a WIDER turn
+                et['vz'] -= 4.0 # Less aggressive brake for wider arc
+                et['vx'] += 1.5 if et['x'] < 0 else -1.5
                 et['timer'] -= 1
-                if et['timer'] <= 0 or et['vz'] < 0:
+                if et['timer'] <= 0 or et['vz'] < -20:
                     et['state'] = 'HOME'
             
             elif et['state'] == 'HOME':
                 # Homing Logic (Reversed and charging)
                 tx, ty, tz = -et['x'], -et['y'], -et['z']
                 dist = max(1, math.sqrt(tx**2 + ty**2 + tz**2))
-                target_speed = 130
-                et['vx'] += (tx/dist * target_speed - et['vx']) * 0.08
-                et['vy'] += (ty/dist * target_speed - et['vy']) * 0.08
-                et['vz'] += (tz/dist * target_speed - et['vz']) * 0.08
+                target_speed = 140 # High speed chase
+                et['vx'] += (tx/dist * target_speed - et['vx']) * 0.06
+                et['vy'] += (ty/dist * target_speed - et['vy']) * 0.06
+                et['vz'] += (tz/dist * target_speed - et['vz']) * 0.06
             
             et['x'] += et['vx']
             et['y'] += et['vy']
