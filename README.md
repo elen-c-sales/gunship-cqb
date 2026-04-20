@@ -1,6 +1,6 @@
-# Wing Commander - Simulador de Combate Espacial
+# Gunship CQB
 
-Simulador de combate em primeira pessoa desenvolvido em Python utilizando a biblioteca Pygame. O projeto foca na implementação de física de projéteis, sistemas de mira e combate tático entre naves.
+Simulador tático de combate em primeira pessoa inspirado em *The Expanse*. Controle uma canhoneira de classe corveta, gerencie sistemas de defesa PDC e engaje em combates espaciais de alta letalidade.
 
 ## Requisitos
 - Python 3.10 ou superior
@@ -44,3 +44,6 @@ O projeto está aberto a colaborações. Áreas de interesse:
 - Melhoria dos assets de cockpit e sprites.
 
 Para contribuir, realize um fork do repositório e envie um pull request com a descrição detalhada das mudanças.
+
+## Licença
+MIT
