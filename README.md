@@ -2,6 +2,12 @@
 
 Simulador tático de combate em primeira pessoa inspirado em *The Expanse*. Controle uma canhoneira de classe corveta, gerencie sistemas de defesa PDC e engaje em combates espaciais de alta letalidade.
 
+
+
+https://github.com/user-attachments/assets/ecdd8080-2176-40ab-9e0d-d98996f7fd1c
+
+
+
 ## Requisitos
 - Python 3.10 ou superior
 - Pygame 2.6.1 ou superior
